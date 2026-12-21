@@ -124,7 +124,9 @@ jobs:
 
           $crt = @(Get-ChildItem -LiteralPath $env:VC_REDIST_ARCH_DIR -Directory -Filter 'Microsoft.VC*.CRT')
           if ($crt.Count -ne 1) { throw "Expected one MSVC runtime directory in $env:VC_REDIST_ARCH_DIR" }
-          Get-ChildItem -LiteralPath $crt[0].FullName -File -Filter '*.dll' | Copy-Item -Destination $stage
+          Get-ChildItem -LiteralPath $crt[0].FullName -File -Filter '*.dll' |
+            Where-Object { -not ($env:TARGET_ARCH -eq 'arm64' -and $_.Name -eq 'vcruntime140_1.dll') } |
+            Copy-Item -Destination $stage
 
           $qtTools = "$qt/tools/Qt6/bin"
           $env:PATH = "$stage;$qt/bin;$env:PATH"
@@ -132,6 +134,10 @@ jobs:
             --no-compiler-runtime --no-translations --no-system-d3d-compiler --no-system-dxc-compiler `
             --add-plugin-types 'platforms,imageformats,styles' $exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($env:TARGET_ARCH -eq 'arm64') {
+            Remove-Item -LiteralPath "$stage/vcruntime140_1.dll" -ErrorAction SilentlyContinue
+          }
 
           $required = @('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'libcurl.dll', 'zip.dll',
                         'msvcp140.dll', 'vcruntime140.dll', 'platforms/qwindows.dll',
@@ -143,7 +149,10 @@ jobs:
           }
 
           $binaries = Get-ChildItem -LiteralPath $stage -Recurse -File |
-            Where-Object Extension -in '.dll', '.exe'
+            Where-Object {
+              $_.Extension -in '.dll', '.exe' -and
+              -not ($env:TARGET_ARCH -eq 'arm64' -and $_.Name -eq 'vcruntime140_1.dll')
+            }
           foreach ($file in $binaries) {
             $reader = [IO.BinaryReader]::new($file.OpenRead())
             try {
