@@ -1,0 +1,14 @@
+{
+  "theme": "light",
+  "bg_image": "",
+  "bg_dim": 0.35,
+  "bg_blur": 0,
+  "links_file": "",
+  "collector_ids": "",
+  "quick_urls": "",
+  "output_dir": "downloads",
+  "proxy": "",
+  "mirror": "direct",
+  "create_collection_copy": false,
+  "open_folder": false
+}

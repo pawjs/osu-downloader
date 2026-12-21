@@ -1,0 +1,36 @@
+{
+  "name": "osu-downloader",
+  "version-string": "0.1.0",
+  "builtin-baseline": "6ade29bbd5a4c7e99439ec52adbc63c073953a57",
+  "dependencies": [
+    "curl",
+    {
+      "name": "libzip",
+      "features": ["liblzma", "zstd"]
+    },
+    "nlohmann-json",
+    {
+      "name": "qtbase",
+      "default-features": false,
+      "features": ["jpeg", "png", "widgets"]
+    },
+    {
+      "name": "qtimageformats",
+      "default-features": false,
+      "features": ["webp"]
+    }
+  ],
+  "features": {
+    "windows-deploy": {
+      "description": "Build the Qt deployment tool for Windows release packaging",
+      "dependencies": [
+        {
+          "name": "qtbase",
+          "default-features": false,
+          "features": ["windeployqt"],
+          "platform": "windows"
+        }
+      ]
+    }
+  }
+}

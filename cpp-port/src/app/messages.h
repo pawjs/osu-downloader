@@ -1,0 +1,77 @@
+#pragma once
+
+#include <QString>
+
+namespace osu {
+
+enum class Text {
+    sources,
+    links_file,
+    browse,
+    collector_id,
+    quick_paste,
+    destination,
+    save_to,
+    network,
+    proxy_label,
+    proxy_hint,
+    mirror,
+    mirror_hint,
+    start,
+    stop,
+    pause,
+    resume,
+    open_folder,
+    log_btn,
+    log_title,
+    settings_btn,
+    settings_title,
+    clear,
+    downloading,
+    stopping,
+    progress_done,
+    finished,
+    select_links,
+    select_folder,
+    select_bg,
+    no_folder,
+    nothing,
+    ok_word,
+    err_word,
+    theme_section,
+    theme_light,
+    theme_dark,
+    theme_custom,
+    colors_section,
+    color_accent,
+    color_accent_dark,
+    color_accent_soft,
+    color_bg,
+    color_card,
+    color_input,
+    color_border,
+    color_text,
+    color_muted,
+    color_log_bg,
+    color_slider_track,
+    color_slider_thumb,
+    bg_section,
+    bg_choose,
+    bg_clear,
+    bg_none,
+    bg_dim,
+    bg_blur,
+    bg_error,
+    close,
+    reset,
+    invalid_collection,
+    retry_errors,
+    queue_save_error,
+    create_collection_copy,
+};
+
+bool russianUi();
+QString label(Text key);
+QString finishedStatus(int ok, int errors, bool russian, int skipped = 0, bool stopped = false);
+
+}

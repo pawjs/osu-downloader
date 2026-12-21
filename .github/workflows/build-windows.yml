@@ -1,0 +1,164 @@
+name: Windows Release
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'cpp-port/**'
+      - '.github/workflows/build-windows.yml'
+  pull_request:
+    paths:
+      - 'cpp-port/**'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            triplet: x64-windows
+            msvc_host: amd64
+            machine: '0x8664'
+          - arch: x86
+            runner: windows-latest
+            triplet: x86-windows
+            msvc_host: amd64
+            machine: '0x014c'
+          - arch: arm64
+            runner: windows-11-arm
+            triplet: arm64-windows
+            msvc_host: arm64
+            machine: '0xaa64'
+
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
+      TRIPLET: ${{ matrix.triplet }}
+      ARTIFACT: osu-downloader-windows-${{ matrix.arch }}
+      VCPKG_MAX_CONCURRENCY: ${{ matrix.arch == 'x86' && '2' || '4' }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read the vcpkg baseline
+        id: baseline
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -Raw -LiteralPath cpp-port/vcpkg.json | ConvertFrom-Json
+          "ref=$($manifest.'builtin-baseline')" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@v7
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.baseline.outputs.ref }}
+          path: vcpkg
+          persist-credentials: false
+
+      - name: Build with MSVC and Ninja
+        shell: pwsh
+        env:
+          MSVC_HOST: ${{ matrix.msvc_host }}
+          BUILD_DIR: ${{ runner.temp }}/osu-build
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $component = if ($env:TARGET_ARCH -eq 'arm64') { 'ARM64' } else { 'x86.x64' }
+          $vs = & $vswhere -latest -products '*' -requires "Microsoft.VisualStudio.Component.VC.Tools.$component" -property installationPath
+          if (-not $vs) { throw "Visual Studio C++ tools for $env:TARGET_ARCH were not found" }
+          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch $env:TARGET_ARCH -HostArch $env:MSVC_HOST -SkipAutomaticLocation
+          "VC_REDIST_ARCH_DIR=$(Join-Path $env:VCToolsRedistDir $env:TARGET_ARCH)" >> $env:GITHUB_ENV
+
+          $vcpkg = Join-Path $env:GITHUB_WORKSPACE 'vcpkg'
+          $env:VCPKG_ROOT = $vcpkg
+          & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Keep the standard triplet settings and build only Release dependencies.
+          $triplets = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/release-triplets").FullName
+          $triplet = "$triplets/$env:TRIPLET.cmake"
+          Copy-Item -LiteralPath "$vcpkg/triplets/$env:TRIPLET.cmake" -Destination $triplet
+          Add-Content -LiteralPath $triplet -Value 'set(VCPKG_BUILD_TYPE release)'
+          if ($env:TARGET_ARCH -eq 'x86') {
+            $qtSettings = "$env:GITHUB_WORKSPACE/cpp-port/cmake/qtbase-windows-x86.cmake".Replace('\', '/')
+            Add-Content -LiteralPath $triplet -Value @"
+          if(PORT STREQUAL "qtbase")
+              list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS_RELEASE "-DCMAKE_PROJECT_QtBase_INCLUDE=$qtSettings")
+          endif()
+          "@
+          }
+
+          cmake -S cpp-port -B $env:BUILD_DIR -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" `
+            "-DVCPKG_TARGET_TRIPLET=$env:TRIPLET" "-DVCPKG_HOST_TRIPLET=$env:TRIPLET" `
+            "-DVCPKG_OVERLAY_TRIPLETS=$triplets" -DVCPKG_MANIFEST_FEATURES=windows-deploy `
+            '-DVCPKG_INSTALL_OPTIONS=--clean-buildtrees-after-build;--clean-packages-after-build'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build $env:BUILD_DIR --parallel $env:VCPKG_MAX_CONCURRENCY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Deploy and verify the release
+        shell: pwsh
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+          BUILD_DIR: ${{ runner.temp }}/osu-build
+        run: |
+          $stage = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/$env:ARTIFACT").FullName
+          $buildOutput = "$env:BUILD_DIR/src"
+          $qt = "$env:BUILD_DIR/vcpkg_installed/$env:TRIPLET"
+          $exe = "$stage/osu_downloader.exe"
+          Copy-Item -LiteralPath "$buildOutput/osu_downloader.exe" -Destination $exe
+          # Include the non-Qt libraries staged by the app's CMake build.
+          Get-ChildItem -LiteralPath $buildOutput -File -Filter '*.dll' | Copy-Item -Destination $stage
+          Copy-Item -LiteralPath cpp-port/packaging/settings.json -Destination $stage
+
+          $crt = @(Get-ChildItem -LiteralPath $env:VC_REDIST_ARCH_DIR -Directory -Filter 'Microsoft.VC*.CRT')
+          if ($crt.Count -ne 1) { throw "Expected one MSVC runtime directory in $env:VC_REDIST_ARCH_DIR" }
+          Get-ChildItem -LiteralPath $crt[0].FullName -File -Filter '*.dll' | Copy-Item -Destination $stage
+
+          $qtTools = "$qt/tools/Qt6/bin"
+          $env:PATH = "$stage;$qt/bin;$env:PATH"
+          & "$qtTools/windeployqt.exe" --qtpaths "$qtTools/qtpaths.exe" --release --dir $stage `
+            --no-compiler-runtime --no-translations --no-system-d3d-compiler --no-system-dxc-compiler `
+            --add-plugin-types 'platforms,imageformats,styles' $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $required = @('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'libcurl.dll', 'zip.dll',
+                        'msvcp140.dll', 'vcruntime140.dll', 'platforms/qwindows.dll',
+                        'imageformats/qjpeg.dll', 'imageformats/qwebp.dll', 'styles/qmodernwindowsstyle.dll')
+          foreach ($file in $required) {
+            if (-not (Test-Path -LiteralPath "$stage/$file" -PathType Leaf)) {
+              throw "Missing runtime file: $file"
+            }
+          }
+
+          $binaries = Get-ChildItem -LiteralPath $stage -Recurse -File |
+            Where-Object Extension -in '.dll', '.exe'
+          foreach ($file in $binaries) {
+            $reader = [IO.BinaryReader]::new($file.OpenRead())
+            try {
+              $reader.BaseStream.Position = 0x3c
+              $reader.BaseStream.Position = $reader.ReadInt32()
+              if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne [int]$env:EXPECTED_MACHINE) {
+                throw "Unexpected PE architecture: $($file.FullName)"
+              }
+            } finally {
+              $reader.Dispose()
+            }
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ runner.temp }}/${{ env.ARTIFACT }}
+          if-no-files-found: error

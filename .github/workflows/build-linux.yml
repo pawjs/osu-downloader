@@ -1,0 +1,66 @@
+name: Linux Release
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'cpp-port/**'
+      - '.github/workflows/build-linux.yml'
+  pull_request:
+    paths:
+      - 'cpp-port/**'
+      - '.github/workflows/build-linux.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    env:
+      BUILD_DIR: cpp-port/out/build/linux-release
+      ARTIFACT: osu-downloader-linux-${{ matrix.arch }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config qt6-base-dev \
+            qt6-image-formats-plugins libcurl4-openssl-dev libzip-dev nlohmann-json3-dev
+
+      - name: Build with Ninja
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          cmake -S cpp-port -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$BUILD_DIR" --parallel
+
+      - name: Pack executable
+        run: tar -C "$BUILD_DIR/src" -czf "$RUNNER_TEMP/$ARTIFACT.tar.gz" osu_downloader
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ runner.temp }}/${{ env.ARTIFACT }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0

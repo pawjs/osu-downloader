@@ -1,0 +1,65 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/build-linux.yml
+
+  windows:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/build-windows.yml
+
+  publish:
+    name: Publish all release archives
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Linux archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: osu-downloader-linux-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Download Windows packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: osu-downloader-windows-*
+          path: windows-artifacts
+
+      - name: Package Windows ZIPs
+        shell: bash
+        run: |
+          release_dir="$PWD/release-assets"
+          mkdir -p "$release_dir"
+          for arch in x64 x86 arm64; do
+            name="osu-downloader-windows-$arch"
+            (
+              cd "windows-artifacts/$name"
+              test -s osu_downloader.exe
+              zip -qr "$release_dir/$name.zip" .
+            )
+          done
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/osu-downloader-linux-x86_64.tar.gz
+            release-assets/osu-downloader-linux-arm64.tar.gz
+            release-assets/osu-downloader-windows-x64.zip
+            release-assets/osu-downloader-windows-x86.zip
+            release-assets/osu-downloader-windows-arm64.zip

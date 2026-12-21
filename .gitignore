@@ -1,0 +1,9 @@
+/build/
+out/
+downloads/
+logs/
+__pycache__/
+*.py[cod]
+/.claude/settings.local.json
+/legacy-python/backups/
+/legacy-python/settings.json
